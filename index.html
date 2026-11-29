@@ -2497,6 +2497,8 @@ function xlBuild(book) {
         };
 
         if (remoteEmpty) {
+          /* 원격에 지운 식단만 남아 있으면 걷어 낸 뒤 정리해 둔다 */
+          if (zombie) return pushThenListen(true);
           /* 원격이 지운 것뿐이라 비었거나(remoteAll 에 기록이 있었음) 처음 들어올 때
            * 이 기기 기록을 올린다. */
           if (!localEmpty && (opts.join || !metaGet().lastPushAt || Object.keys(remoteAll).length)) {
