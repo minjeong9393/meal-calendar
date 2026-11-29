@@ -766,7 +766,7 @@ function xlBuild(book) {
    *  상수
    * ------------------------------------------------------------------ */
   var STORE_KEY = 'meal_calendar_v1';
-  var APP_VER = '1.5.0';
+  var APP_VER = '1.6.0';
 
   /* 팔레트 버전. 1.x 의 어두운 색으로 저장된 화면은 한 번만 밝은 색으로 옮긴다. */
   var PALETTE_VER = 3;
@@ -1168,6 +1168,38 @@ function xlBuild(book) {
     return true;
   }
 
+  /* 식단 하나를 다른 날로 옮긴다 (이름·종류·때·메모는 patch 로 함께 고칠 수 있다).
+   * 원래 날짜의 id 는 지운 기록(tombstone)으로 남기고, 옮길 날에는 새 id 로 넣는다 —
+   * 다른 기기가 옛 로컬 상태로 syncPull 을 돌려도 원래 날짜에 중복 부활하지 않는다. */
+  function moveMealDate(fromKey, id, toKey, patch) {
+    if (!isDateKey(fromKey) || !isDateKey(toKey) || fromKey === toKey) return null;
+    var src = state.meals[fromKey] || [];
+    var old = null;
+    for (var i = 0; i < src.length; i++) { if (src[i].id === id) { old = src[i]; break; } }
+    if (!old) return null;
+    patch = patch || {};
+    var m = {
+      id: uid(),
+      t: String(patch.t != null ? patch.t : old.t).trim().slice(0, 120) || old.t,
+      c: CATMAP[patch.c] ? patch.c : old.c,
+      s: patch.s != null ? (SLOTS.indexOf(patch.s) >= 0 ? patch.s : '') : old.s,
+      m: patch.m != null ? String(patch.m).trim().slice(0, 300) : old.m
+    };
+    state.meals[fromKey] = src.filter(function (x) { return x.id !== id; });
+    if (!state.meals[fromKey].length) delete state.meals[fromKey];
+    (state.meals[toKey] = state.meals[toKey] || []).push(m);
+    markDeleted(id);          /* 옛 id 는 지운 것으로 남긴다 */
+    saveState();
+    syncPushDate(fromKey);    /* 원래 날짜에서 빠진 것을 바로 올린다 */
+    syncPushDate(toKey);      /* 옮긴 날을 바로 올린다 */
+    syncPushDeleted(id);      /* 다른 기기가 되살리지 못하게 방에도 기록 */
+    return m;
+  }
+  function moveToastText(k) {
+    var d = parseKey(k);
+    return (d.getMonth() + 1) + '월 ' + d.getDate() + '일로 옮겼어요';
+  }
+
   /* ------------------------------------------------------------------ *
    *  파생 데이터
    * ------------------------------------------------------------------ */
@@ -1515,6 +1547,9 @@ function xlBuild(book) {
     body += '<form data-form="mealForm" autocomplete="off">' +
       '<div class="lbl">' + (em ? '식단 수정' : '식단 추가') + '</div>' +
       '<div class="formrow" style="margin-top:6px"><input class="field" name="title" value="' + esc(em ? em.t : '') + '" placeholder="무엇을 먹었나요? (예: 오삼불고기)" aria-label="식단 이름"></div>' +
+      (em ? '<div class="lbl">날짜</div>' +
+        '<div class="formrow" style="margin-top:6px"><input class="field" type="date" name="mealdate" data-change="mealDate" value="' + esc(k) + '" aria-label="식단 날짜"></div>' +
+        '<p class="hint" style="margin:4px 0 0">날짜를 바꾸면 그 날로 옮겨요.</p>' : '') +
       '<div class="lbl">종류</div><div class="chiprow">' + chipRow(CATS, 'cat', em ? em.c : 'home') + '</div>' +
       '<div class="lbl">때 (선택)</div><div class="chiprow">' + chipRow(SLOTS, 'slot', em ? em.s : SLOT_DEFAULT) + '</div>' +
       '<div class="formrow"><input class="field" name="memo" value="' + esc(em ? em.m : '') + '" placeholder="메모 (선택)" aria-label="메모"></div>' +
@@ -1976,7 +2011,25 @@ function xlBuild(book) {
       var slot = pickedChip(form, 'slot') || '';
       var memo = form.querySelector('[name="memo"]').value.trim();
       if (ui.editing && ui.editing.date === k) {
-        updateMeal(k, ui.editing.id, { t: title, c: cat, s: slot, m: memo });
+        var patch = { t: title, c: cat, s: slot, m: memo };
+        var editingId = ui.editing.id;
+        var dateInp = form.querySelector('[name="mealdate"]');
+        var toKey = dateInp && isDateKey(dateInp.value) ? dateInp.value : k;
+        if (toKey !== k) {
+          /* 날짜가 바뀌면 수정이 아니라 이동 — 원래 날짜에서 빼고 새 날짜에 넣는다 */
+          var moved = moveMealDate(k, editingId, toKey, patch);
+          ui.editing = null;
+          if (moved) {
+            ui.cursor = toKey;
+            closeSheet();
+            toast(moveToastText(toKey));
+          } else {
+            render();
+            toast('옮기지 못했어요 · 다시 시도해 주세요');
+          }
+          return;
+        }
+        updateMeal(k, editingId, patch);
         ui.editing = null;
         render();
         toast('수정했어요');
@@ -2028,6 +2081,14 @@ function xlBuild(book) {
   });
   document.addEventListener('change', function (e) {
     var t = e.target;
+    if (t.dataset && t.dataset.change === 'mealDate') {
+      /* 날짜를 바꾸면 버튼이 '수정 완료' 대신 '이 날로 옮기기' 로 바뀐다 */
+      var mf = t.closest ? t.closest('form[data-form="mealForm"]') : null;
+      var sb = mf ? mf.querySelector('button[type="submit"]') : null;
+      var from = (sheet && sheet.type === 'day') ? sheet.date : '';
+      if (sb) sb.textContent = (isDateKey(t.value) && from && t.value !== from) ? '이 날로 옮기기' : '수정 완료';
+      return;
+    }
     if (t.dataset && t.dataset.change === 'importFile') {
       var file = t.files && t.files[0];
       if (!file) return;
@@ -2603,7 +2664,7 @@ function xlBuild(book) {
     get state() { return state; },
     get ui() { return ui; },
     set state(v) { state = normalize(v); saveState(); render(); },
-    addMeal: addMeal, updateMeal: updateMeal, delMeal: delMeal, moveMeal: moveMeal,
+    addMeal: addMeal, updateMeal: updateMeal, delMeal: delMeal, moveMeal: moveMeal, moveMealDate: moveMealDate,
     computeStats: computeStats, dishPool: dishPool, suggestPool: suggestPool, pickRandom: pickRandom,
     seedState: seedState, emptyState: emptyState, normalize: normalize,
     paletteVer: PALETTE_VER, accents: ACCENTS.slice(),
