@@ -766,7 +766,7 @@ function xlBuild(book) {
    *  상수
    * ------------------------------------------------------------------ */
   var STORE_KEY = 'meal_calendar_v1';
-  var APP_VER = '1.6.0';
+  var APP_VER = '1.7.0';
 
   /* 팔레트 버전. 1.x 의 어두운 색으로 저장된 화면은 한 번만 밝은 색으로 옮긴다. */
   var PALETTE_VER = 3;
@@ -784,8 +784,10 @@ function xlBuild(book) {
   CATS.forEach(function (c) { CATMAP[c.id] = c; });
 
   var SLOTS = ['아침', '점심', '저녁', '기타'];
-  /* 새로 적을 때는 저녁이 기본 — 저녁은 0번, 점심은 1번만 누르면 된다 */
-  var SLOT_DEFAULT = '저녁';
+  /* 새로 적을 때는 아침이 기본 — 아침은 0번이라 고르지 않고 바로 추가해도 아침으로 들어간다 */
+  var SLOT_DEFAULT = '아침';
+  /* 끼니를 적지 않은 예전 기록은 저녁으로 본다 (보여 주기·엑셀 내보내기·수정 시트 공통) */
+  var SLOT_LEGACY = '저녁';
   var DOW = ['일', '월', '화', '수', '목', '금', '토'];
   var ACCENTS = ['#3b9eff', '#2ec4a6', '#ff7e67', '#9b87f5', '#f59e0b', '#ec4899', '#56ccf2', '#4ade80'];
   /* 1.x 가 쓰던 어두운 기본 팔레트 — 저장본 승격에만 쓴다 */
@@ -1334,7 +1336,7 @@ function xlBuild(book) {
     var groups = {};
     ms.forEach(function (m) {
       /* 예전에 끼니를 안 적은 기록은 저녁으로 보여 준다 */
-      var s = (where === 'bot' && m.s !== '기타') ? '저녁' : m.s;
+      var s = (where === 'bot' && m.s !== '기타') ? SLOT_LEGACY : m.s;
       (groups[s] = groups[s] || []).push(m);
     });
     var html = '';
@@ -1551,7 +1553,7 @@ function xlBuild(book) {
         '<div class="formrow" style="margin-top:6px"><input class="field" type="date" name="mealdate" data-change="mealDate" value="' + esc(k) + '" aria-label="식단 날짜"></div>' +
         '<p class="hint" style="margin:4px 0 0">날짜를 바꾸면 그 날로 옮겨요.</p>' : '') +
       '<div class="lbl">종류</div><div class="chiprow">' + chipRow(CATS, 'cat', em ? em.c : 'home') + '</div>' +
-      '<div class="lbl">때 (선택)</div><div class="chiprow">' + chipRow(SLOTS, 'slot', em ? em.s : SLOT_DEFAULT) + '</div>' +
+      '<div class="lbl">때 (선택)</div><div class="chiprow">' + chipRow(SLOTS, 'slot', em ? (em.s || SLOT_LEGACY) : SLOT_DEFAULT) + '</div>' +
       '<div class="formrow"><input class="field" name="memo" value="' + esc(em ? em.m : '') + '" placeholder="메모 (선택)" aria-label="메모"></div>' +
       (em ? '' : quickPicks(k)) +
       '<div class="rowbtns">' +
@@ -1723,7 +1725,7 @@ function xlBuild(book) {
 
   function slotLabel(s) {
     if (isTopSlot(s)) return s;            /* 아침 · 점심 */
-    return s === '기타' ? '기타' : '저녁';   /* 끼니를 안 적은 예전 기록은 저녁 */
+    return s === '기타' ? '기타' : SLOT_LEGACY;   /* 끼니를 안 적은 예전 기록은 저녁 */
   }
 
   /* 날짜순으로 정돈된 기록 (시트·요약이 함께 쓴다) */
